@@ -33,6 +33,10 @@ static void pxprpc_refCount_add(pxprpc_server_context server_context,int32_t add
     struct _pxprpc__ServCo *self=(struct _pxprpc__ServCo *)server_context;
     self->refCount+=addend;
     if(self->refCount==0){
+        if(self->exp.ref_pool!=NULL){
+            pxprpc__free(self->exp.ref_pool);
+            self->exp.ref_pool=NULL;
+        }
         pxprpc__free(server_context);
     }
 }
@@ -172,14 +176,25 @@ static void _pxprpc__stepCall2(pxprpc_request *r){
 }
 static void _pxprpc__stepCall1(pxprpc_request *r){
     struct _pxprpc__ServCo * ctx=(struct _pxprpc__ServCo *)r->server_context;
+    if(r->callable_index<0 || r->callable_index>=ctx->exp.ref_pool_size
+        || ctx->exp.ref_pool[r->callable_index].object==NULL){
+        /*Invalid callable index from client, reject instead of crash.*/
+        r->rejected=1;
+        _pxprpc__stepCall2(r);
+        return;
+    }
     pxprpc_callable *callable=(pxprpc_callable *)ctx->exp.ref_pool[r->callable_index].object;
     r->next_step=_pxprpc__stepCall2;
     callable->call(callable,r);
 }
 
 static void _pxprpc__stepFreeRef1(pxprpc_request *r){
-    for(int i=0;i<r->parameter.length;i+=4){
-        pxprpc_server_free_ref(r->server_context,pxprpc_server_get_ref(r->server_context,*(uint32_t *)((char *)r->parameter.base+i)));
+    struct _pxprpc__ServCo *self=(struct _pxprpc__ServCo *)r->server_context;
+    for(int i=0;i+4<=(int)r->parameter.length;i+=4){
+        uint32_t index=*(uint32_t *)((char *)r->parameter.base+i);
+        if(index<self->exp.ref_pool_size){
+            pxprpc_server_free_ref(r->server_context,pxprpc_server_get_ref(r->server_context,index));
+        }
     }
     _pxprpc__stepCall2(r);
 }
@@ -202,8 +217,10 @@ static void _pxprpc__stepGetFunc1(pxprpc_request *r){
 
 
 static void _pxprpc__stepClose1(pxprpc_request *r){
+    /*_pxprpc__finishRequest free "r" itself, So save context before call it.*/
+    pxprpc_server_context context=r->server_context;
     _pxprpc__finishRequest(r);
-    pxprpc_server_close(r->server_context);
+    pxprpc_server_close(context);
 }
 
 
@@ -245,7 +262,18 @@ static void _pxprc_stepPoll2(pxprpc_request *r){
 
 static void _pxprpc__stepPoll1(pxprpc_request *r){
     struct _pxprpc__ServCo * ctx=(struct _pxprpc__ServCo *)r->server_context;
+    if(r->parameter.length<4){
+        _pxprpc__finishRequest(r);
+        pxprpc_server_close(ctx);
+        return;
+    }
     r->callable_index=*((int32_t *)r->parameter.base);
+    if(r->callable_index<0 || r->callable_index>=ctx->exp.ref_pool_size
+        || ctx->exp.ref_pool[r->callable_index].object==NULL){
+        r->rejected=1;
+        _pxprpc__finishRequest(r);
+        return;
+    }
     r->parameter.base=(uint8_t *)r->parameter.base+4;
     r->parameter.length-=4;
     _pxprpc__prepareRequest(r);
@@ -294,6 +322,21 @@ static void _pxprpc__step2(struct _pxprpc__ServCo *self){
         pxprpc_server_close(self);
         return;
     }
+    if(self->recvBuf.length<8){
+        /*Malformed packet from client, close the connection instead of reading out of buffer.
+          The packet buffer is not owned by any request, free it here.*/
+        if(self->recvBuf.base!=NULL){
+            self->exp.io->buf_free(self->recvBuf.base);
+            self->recvBuf.base=NULL;
+        }
+        self->recvBuf.length=0;
+        self->exp.last_error="invalid request packet";
+        pxprpc_server_close(self);
+        return;
+    }
+    /*Callbacks below may finish the last request and close/delete this context,
+      So hold a reference until request handling and next receive are done.*/
+    pxprpc_refCount_add(self,1);
     pxprpc_request *req=_pxprpc__newRequest(self,*((uint32_t *)(self->recvBuf.base)));
     req->callable_index=*((uint32_t *)(self->recvBuf.base)+1);
     req->parameter.base=(void *)((uint8_t *)(self->recvBuf.base)+8);
@@ -301,7 +344,12 @@ static void _pxprpc__step2(struct _pxprpc__ServCo *self){
     
     _pxprpc__prepareRequest(req);
     req->next_step(req);
+    /*The packet buffer is owned by the request now (freed in _pxprpc__finishRequest).
+      Clear it to avoid touching a freed buffer in later steps.*/
+    self->recvBuf.base=NULL;
+    self->recvBuf.length=0;
     _pxprpc__step1(self);
+    pxprpc_refCount_add(self,-1);
 }
 
 static void _pxprpc__step1(struct _pxprpc__ServCo *self){

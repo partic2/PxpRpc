@@ -25,6 +25,7 @@ pxprpc_server_libuv pxprpc_libuv_server_new(uv_loop_t *loop,uv_stream_t *listene
     self->loop=loop;
     self->listener=listener;
     self->funcmap=funcmap;
+    self->status=0;
     self->acceptedConn=NULL;
     return self;
 }
@@ -57,6 +58,7 @@ static void __sockUvAllocCb(uv_handle_t* handle,size_t suggested_size,uv_buf_t* 
 
 static void __sockUvReadCb(uv_stream_t* stream,ssize_t nread,const uv_buf_t* buf){
     struct _pxprpc_libuv_sockconn *self=(struct _pxprpc_libuv_sockconn*)uv_handle_get_data((uv_handle_t *)stream);
+    if(self->recvBuf==NULL)return;
     if(nread>0){
         if(self->recvBuf->base==NULL){
             self->recvBuf->base=pxprpc__malloc(self->recvBuf->length);
@@ -236,13 +238,16 @@ static void __uvListenConnectionCb(uv_stream_t *server, int status){
         fprintf(stderr,"Unknown stream type");
         abort();
     }
+    /*Set handle data before any uv_close, the close callback will read it.*/
+    uv_handle_set_data((uv_handle_t *)&sockconn->stream,sockconn);
     int r=uv_accept(server,(uv_stream_t *)&sockconn->stream);
     if(r<0){
-        __freeLibuvSockconn(sockconn);
+        /*io->close schedule uv_close and __freeLibuvSockconn2 free the sockconn,
+          Free here directly will cause double free in the close callback.*/
+        sockconn->io1.close(&sockconn->io1);
         errormsg="libuv accept error";
         return;
     }
-    uv_handle_set_data((uv_handle_t *)&sockconn->stream,sockconn);
     pxprpc_server_start(sockconn->rpcCtx);
     
 }

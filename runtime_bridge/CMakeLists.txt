@@ -8,6 +8,12 @@ set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
 
 project(pxprpc_rtbridge)
 
+#pxprpc_pp.hpp and modules use std::unordered_map::insert_or_assign (C++17).
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 17)
+  set(CMAKE_CXX_STANDARD_REQUIRED ON)
+endif()
+
 option(PXPRPC_RTBRIDGE_BUILD_EXE "Indicate whether build standalone executable pxprpc_rtbridge host." OFF)
 
 if("${DEPS_SOURCE_DIRS}" STREQUAL "")
@@ -121,6 +127,14 @@ if(PXPRPC_RTBRIDGE_ENABLE_TEST_TCPSERVER)
     target_compile_definitions(pxprpc_rtbridge_exe PRIVATE PXPRPC_RTBRIDGE_ENABLE_TEST_TCPSERVER)
   endif(PXPRPC_RTBRIDGE_BUILD_EXE)
 endif(PXPRPC_RTBRIDGE_ENABLE_TEST_TCPSERVER)
+
+option(PXPRPC_RTBRIDGE_BUILD_TESTS "Build pxprpc runtime bridge tests." OFF)
+if(PXPRPC_RTBRIDGE_BUILD_TESTS)
+  enable_testing()
+  add_executable(pxprpc_rtbridge_test src/test_rtbridge.c)
+  target_link_libraries(pxprpc_rtbridge_test PRIVATE pxprpc_rtbridge)
+  add_test(NAME pxprpc_rtbridge_test COMMAND pxprpc_rtbridge_test)
+endif(PXPRPC_RTBRIDGE_BUILD_TESTS)
 
 
 

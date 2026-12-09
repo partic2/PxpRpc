@@ -1,6 +1,6 @@
 
 
-### common function convetion
+### common function convention
 
 pxprpc high level abstract treat all callable as a model like below.
 
@@ -10,7 +10,7 @@ function typedecl
 format: 'parameters type->returns type' 
 eg:
 a function defined like:
-[bool,int] fn(uin32_t,uint64_t,float64_t,struct pxprpc_object *)
+[bool,int] fn(uint32_t,uint64_t,float64_t,struct pxprpc_object *)
 it's pxprpc typedecl: 
 iido->ci
 

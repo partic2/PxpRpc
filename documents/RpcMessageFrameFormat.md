@@ -25,7 +25,7 @@ The rpc message format is defined like below.
 #pragma pack(1)
 
 
-struct pxprpc_requst_format{
+struct pxprpc_request_format{
     uint32_t session_id;
     //refer to the callable reference
     int32_t callable_index;
@@ -42,10 +42,10 @@ struct pxprpc_request_response{
 //built in base function
 
 //getFunc:Get the function named 'function_name'
-struct pxprpc_requst_format{
+struct pxprpc_request_format{
     uint32_t session_id;
     int32_t callable_index=-1;
-    char function_name[remain];x
+    char function_name[remain];
 }
 struct pxprpc_request_response{
     uint32_t session_id;
@@ -54,7 +54,7 @@ struct pxprpc_request_response{
 }
 
 //freeRef:Free the reference(s)
-struct pxprpc_requst_format{
+struct pxprpc_request_format{
     uint32_t session_id;
     int32_t callable_index=-2;
     uint32_t index[remain];
@@ -65,7 +65,7 @@ struct pxprpc_request_response{
 
 
 //close:Free the resource and disconnect
-struct pxprpc_requst_format{
+struct pxprpc_request_format{
     uint32_t session_id;
     int32_t callable_index=-3;
     uint32_t index;
@@ -73,7 +73,7 @@ struct pxprpc_requst_format{
 //closed, No response.
 
 //getInfo:Get string encoded in utf8 indicate the information about the server.
-struct pxprpc_requst_format{
+struct pxprpc_request_format{
     uint32_t session_id;
     int32_t callable_index=-4;
 }
@@ -93,7 +93,7 @@ version:2.0
 
 
 /* poll: Call "poll_callable_index" recursively, Until "poll_callable_index" throw a error(resonse.session_id=request.session^0x80000000). */
-struct pxprpc_requst_format{
+struct pxprpc_request_format{
     uint32_t session_id;
     int32_t callable_index=-5;
     int32_t poll_callable_index;
@@ -107,10 +107,21 @@ struct pxprpc_request_response{
 /* Since version 2.1 */
 
 /* signal: Call callable and ignore the result */
-struct pxprpc_requst_format{
+struct pxprpc_request_format{
     uint32_t session_id=0xffffffff;
     int32_t callable_index;
     char parameter[remain];
 }
 
 ```
+
+### frame validation and error handling
+
+Server side behavior that client implementations should rely on:
+
+- A request frame must contain at least the 8 bytes header (`session_id` + `callable_index`). If a shorter frame is received, the server closes the connection instead of reading the missing fields. `parameter` is the remaining bytes of the frame and may be empty.
+- `callable_index` that does not refer to a live callable in the reference pool (out of range, already freed, or unknown) is rejected: the response has `session_id=request.session_id^0x80000000` and an empty body, the connection stays open.
+- `freeRef` indexes outside of the reference pool are ignored. Invalid index values never crash the server.
+- `getFunc` returns `callable_index=-1` when the function is not found.
+- A rejected call is transported as a normal response whose `session_id` is the request `session_id` XOR `0x80000000`. Its body may contain utf8 error message bytes, or be empty.
+
