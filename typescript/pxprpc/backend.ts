@@ -49,12 +49,12 @@ export class WebSocketIo implements Io{
         return this;
     }
     async receive(): Promise<Uint8Array> {
-        if(this.ws?.readyState!=WebSocket.OPEN){
-            throw new Error('Illegal websocket readState '+String(this.ws?.readyState));
-        }
         if(this.queuedData.length>0){
             return this.queuedData.shift()!;
         }else{
+            if(this.ws?.readyState!=WebSocket.OPEN){
+                throw new Error('Illegal websocket readState '+String(this.ws?.readyState));
+            }
             let that=this;
             await new Promise((resolve,reject)=>{
                 that.onmsg=(err)=>{
