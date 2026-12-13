@@ -268,6 +268,7 @@ class PxpRequestWrap{
     }
     PxpObject *dereference(uint32_t index){
         auto ref=pxprpc_server_get_ref(this->req->server_context,index);
+        if(ref==NULL)return nullptr;
         if(ref->on_free==__wrap_object_on_free){
             return static_cast<PxpObject *>(ref->object);
         }else if(ref->on_free==__wrap_callable_on_free){

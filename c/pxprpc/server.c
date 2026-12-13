@@ -99,6 +99,7 @@ pxprpc_ref *pxprpc_server_alloc_ref(pxprpc_server_context server_context,uint32_
 
 void pxprpc_server_free_ref(pxprpc_server_context server_context,pxprpc_ref *ref2){
     struct _pxprpc__ServCo *self=(struct _pxprpc__ServCo *)server_context;
+    if(ref2==NULL)return;
     if(ref2->on_free!=NULL){
         ref2->on_free(ref2);
         ref2->on_free=NULL;
@@ -110,6 +111,8 @@ void pxprpc_server_free_ref(pxprpc_server_context server_context,pxprpc_ref *ref
 
 pxprpc_ref *pxprpc_server_get_ref(pxprpc_server_context server_context,uint32_t index){
     struct _pxprpc__ServCo *self=(struct _pxprpc__ServCo *)server_context;
+    /*An index coming from a client must not index outside the pool.*/
+    if(self->exp.ref_pool==NULL||index>=self->exp.ref_pool_size)return NULL;
     return &self->exp.ref_pool[index];
 }
 
