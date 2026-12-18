@@ -43,18 +43,25 @@ public class ServerContext implements Closeable {
             }
             PxpRef ref2 = freeRefEntry;
             freeRefEntry = freeRefEntry.nextFree;
+            ref2.freed=false;
             return ref2;
         }
     }
     public void freeRef(PxpRef ref2){
+        if(ref2==null)return;
         synchronized (refPoolLock){
+            /*Ignore duplicated or already freed ref, otherwise the free list will point to itself.*/
+            if(ref2.freed)return;
             ref2.free();
             ref2.nextFree=freeRefEntry;
             freeRefEntry=ref2;
         }
     }
+    /*Returns null when index is out of range.*/
     public PxpRef getRef(int index){
-        return this.refPool[index];
+        PxpRef[] pool=this.refPool;
+        if(index<0 || index>=pool.length)return null;
+        return pool[index];
     }
     public void init(AbstractIo chan,FuncMap fnmap) {
         this.io2 = chan;
@@ -74,11 +81,24 @@ public class ServerContext implements Closeable {
             PxpRequest r = new PxpRequest();
             r.context = this;
             ByteBuffer buf = this.io2.receive();
+            if (buf == null || buf.remaining() < 8) {
+                /*Invalid frame, close the connection instead of reading missing fields.*/
+                running = false;
+                throw new IOException("invalid request packet");
+            }
             buf.order(ByteOrder.LITTLE_ENDIAN);
             r.session=buf.getInt();
             r.callableIndex=buf.getInt();
             r.parameter=buf;
-            processRequest(r);
+            try {
+                processRequest(r);
+            } catch (RuntimeException ex) {
+                /*A single bad request must not break the whole connection.*/
+                if(!r.responded){
+                    r.rejected=ex;
+                    r.done();
+                }
+            }
         }
         running = false;
     }
@@ -107,7 +127,10 @@ public class ServerContext implements Closeable {
                     poll(r);
                     break;
                 default:
-                    throw new RuntimeException("No matched function");
+                    /*Unknown builtin function: reject instead of crashing.*/
+                    r.rejected=new IllegalArgumentException("Unknown builtin function index: "+r.callableIndex);
+                    r.done();
+                    break;
             }
         }
     }
@@ -130,7 +153,11 @@ public class ServerContext implements Closeable {
         int count=r.parameter.remaining()>>>2;
         r.parameter.order(ByteOrder.LITTLE_ENDIAN);
         for(int i=0;i<count;i++) {
-            freeRef(getRef(r.parameter.getInt()));
+            /*Out of range index is ignored, and freeRef itself ignores duplicated index.*/
+            PxpRef ref2=getRef(r.parameter.getInt());
+            if(ref2!=null){
+                freeRef(ref2);
+            }
         }
         r.done();
     }

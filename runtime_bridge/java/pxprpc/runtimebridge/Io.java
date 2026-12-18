@@ -4,23 +4,29 @@ import pxprpc.base.AbstractIo;
 import pxprpc.base.Utils;
 
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
-import java.lang.annotation.Native;
 import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
 
 public class Io implements AbstractIo {
+    public static final Charset charset=Charset.forName("utf-8");
     public long nativeId;
-    public boolean closed=false;
+    public volatile boolean closed=false;
+    /*send and receive may block, so they must not share one lock.*/
+    protected final Object sendLock=new Object();
+    protected final Object receiveLock=new Object();
     public static String readByteBufferString(ByteBuffer b){
-        b.mark();
-        byte[] r = new byte[b.remaining()];
-        b.get(r);
-        b.reset();
-        try {
-            return new String(r,"utf-8");
-        } catch (UnsupportedEncodingException e) {
-            throw new RuntimeException(e);
+        /*Stop at the first '\0', otherwise the previous error message tail will be included.*/
+        int start=b.position();
+        int end=start;
+        int limit=b.limit();
+        while(end<limit && b.get(end)!=0){
+            end++;
         }
+        byte[] r=new byte[end-start];
+        for(int i=0;i<r.length;i++){
+            r[i]=b.get(start+i);
+        }
+        return new String(r,charset);
     }
     public static void clearErrorString(ByteBuffer b){
         Utils.setPos(b,0);
@@ -29,8 +35,9 @@ public class Io implements AbstractIo {
     }
     public static void checkErrorString(ByteBuffer b) throws IOException{
         Utils.setPos(b,0);
-        if(b.get()!=0){
-            Utils.setPos(b,0);
+        boolean hasError=b.get()!=0;
+        Utils.setPos(b,0);
+        if(hasError){
             throw new IOException(readByteBufferString(b));
         }
     }
@@ -38,15 +45,16 @@ public class Io implements AbstractIo {
     public ByteBuffer receiveError=ByteBuffer.allocateDirect(256);
     @Override
     public void send(ByteBuffer[] buffs) throws IOException {
-        if(closed)throw new IOException("closed.");
-        synchronized (sendError){
+        synchronized (sendLock){
+            if(closed)throw new IOException("closed.");
             int size=0;
             for(int i=0;i<buffs.length;i++){
                 size+=buffs[i].remaining();
             }
             ByteBuffer b = ByteBuffer.allocateDirect(size);
             for(int i=0;i<buffs.length;i++) {
-                b.put(buffs[i]);
+                /*duplicate to avoid consuming the caller's buffer.*/
+                b.put(buffs[i].duplicate());
             }
             clearErrorString(sendError);
             NativeHelper.ioSend(nativeId,b,sendError);
@@ -56,24 +64,34 @@ public class Io implements AbstractIo {
 
     @Override
     public ByteBuffer receive() throws IOException {
-        if(closed)throw new IOException("closed.");
-        synchronized (receiveError){
+        synchronized (receiveLock){
+            if(closed)throw new IOException("closed.");
             clearErrorString(receiveError);
             ByteBuffer recv=NativeHelper.ioReceive(nativeId,receiveError);
-            checkErrorString(receiveError);
-            ByteBuffer copy=ByteBuffer.allocate(recv.remaining());
-            copy.put(recv);
-            Utils.setPos(copy,0);
-            NativeHelper.ioBufFree(nativeId,recv);
-            return copy;
+            try{
+                checkErrorString(receiveError);
+                if(recv==null){
+                    return ByteBuffer.allocate(0);
+                }
+                ByteBuffer copy=ByteBuffer.allocate(recv.remaining());
+                copy.put(recv);
+                Utils.setPos(copy,0);
+                return copy;
+            }finally{
+                if(recv!=null){
+                    NativeHelper.ioBufFree(nativeId,recv);
+                }
+            }
         }
     }
 
     @Override
     public void close() {
-        if(this.closed)return;
-        //Only close once, to avoid UAF crash
-        this.closed=true;
+        synchronized (sendLock){
+            if(this.closed)return;
+            /*Only close once, to avoid UAF crash, and make sure no send is in progress.*/
+            this.closed=true;
+        }
         NativeHelper.ioClose(nativeId);
     }
 }

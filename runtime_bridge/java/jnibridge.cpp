@@ -2,6 +2,7 @@
 #include <pxprpc_rtbridge_host.hpp>
 
 #include <jni.h>
+#include <cstring>
 
 extern "C"{
 #include <pxprpc_rtbridge.h>
@@ -13,6 +14,20 @@ extern "C"{
 #undef JNIEXPORT
 #define JNIEXPORT
 #endif
+
+/*Write a C string into the Java error buffer, always NUL terminated.*/
+static void _writeErrorString(JNIEnv *env,jobject errorString,const char *err){
+    if(err==NULL||errorString==NULL){
+        return;
+    }
+    char *dst=static_cast<char *>(env->GetDirectBufferAddress(errorString));
+    jlong cap=env->GetDirectBufferCapacity(errorString);
+    if(dst==NULL||cap<=0){
+        return;
+    }
+    strncpy(dst,err,static_cast<size_t>(cap-1));
+    dst[cap-1]='\0';
+}
 /*
  * Class:     pxprpc_runtimebridge_NativeHelper
  * Method:    accessMemory
@@ -115,6 +130,9 @@ JNIEXPORT jint JNICALL Java_pxprpc_runtimebridge_NativeHelper_pointerSize
 JNIEXPORT jlong JNICALL Java_pxprpc_runtimebridge_NativeHelper_pipeConnect
 (JNIEnv *env,jclass clazz,jobject servName){
     char *name=static_cast<char *>(env->GetDirectBufferAddress(servName));
+    if(name==NULL){
+        return 0;
+    }
     void *connection=pxprpc_rtbridge_pipe_connect(name);
     return (jlong)connection;
 }
@@ -122,41 +140,69 @@ JNIEXPORT jlong JNICALL Java_pxprpc_runtimebridge_NativeHelper_pipeConnect
 JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioSend
 (JNIEnv *env,jclass clazz,jlong io,jobject nativeBuffer,jobject errorString){
     struct pxprpc_abstract_io *tio=reinterpret_cast<struct pxprpc_abstract_io *>(io);
+    if(tio==NULL){
+        _writeErrorString(env,errorString,"Invalid io.");
+        return;
+    }
+    void *base=env->GetDirectBufferAddress(nativeBuffer);
+    if(base==NULL){
+        _writeErrorString(env,errorString,"Not a direct ByteBuffer.");
+        return;
+    }
     pxprpc_buffer_part part0;
-    part0.bytes.base=env->GetDirectBufferAddress(nativeBuffer);
+    part0.bytes.base=base;
     part0.bytes.length=env->GetDirectBufferCapacity(nativeBuffer);
     part0.next_part=NULL;
     const char *err=pxprpc_rtbridge_bsend(tio,&part0);
-    if(err!=NULL){
-        strncpy(static_cast<char *>(env->GetDirectBufferAddress(errorString)),err,env->GetDirectBufferCapacity(errorString));
-    }
-    return ;
+    _writeErrorString(env,errorString,err);
 }
 
 
 JNIEXPORT jobject JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioReceive
 (JNIEnv *env,jclass clazz,jlong io,jobject errorString){
     struct pxprpc_abstract_io *tio=reinterpret_cast<struct pxprpc_abstract_io *>(io);
+    if(tio==NULL){
+        _writeErrorString(env,errorString,"Invalid io.");
+        return NULL;
+    }
     pxprpc_bytes part0;
+    part0.base=NULL;
+    part0.length=0;
     const char *err=pxprpc_rtbridge_brecv(tio,&part0);
     if(err!=NULL){
-        strncpy(static_cast<char *>(env->GetDirectBufferAddress(errorString)),err,env->GetDirectBufferCapacity(errorString));
+        _writeErrorString(env,errorString,err);
         return NULL;
-    }else{
-        return env->NewDirectByteBuffer(part0.base,part0.length);
     }
+    if(part0.base==NULL||part0.length==0){
+        /*Empty frame: release the native buffer and report it as an empty buffer on the Java side.*/
+        if(part0.base!=NULL){
+            tio->buf_free(part0.base);
+        }
+        return NULL;
+    }
+    return env->NewDirectByteBuffer(part0.base,part0.length);
 }
 
 
 JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioBufFree
 (JNIEnv *env,jclass clazz,jlong io,jobject buf){
     struct pxprpc_abstract_io *tio=reinterpret_cast<struct pxprpc_abstract_io *>(io);
-    tio->buf_free(env->GetDirectBufferAddress(buf));
+    if(tio==NULL||buf==NULL){
+        return;
+    }
+    void *base=env->GetDirectBufferAddress(buf);
+    if(base==NULL){
+        return;
+    }
+    tio->buf_free(base);
 }
 
 JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioClose
 (JNIEnv *env,jclass clazz,jlong io){
     struct pxprpc_abstract_io *tio=reinterpret_cast<struct pxprpc_abstract_io *>(io);
+    if(tio==NULL){
+        return;
+    }
     tio->close(tio);
 }
 
@@ -164,7 +210,8 @@ JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioClose
 
 JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ensureRtbInited
 (JNIEnv *env,jclass clazz,jobject errorString){
-    pxprpc_rtbridge_host::ensureInited();
+    const char *err=pxprpc_rtbridge_host::ensureInited();
+    _writeErrorString(env,errorString,err);
 }
 
 }

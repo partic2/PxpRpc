@@ -123,7 +123,6 @@ public class TableSerializer {
                             }else{
                                 ser.putInt(-1);
                             }
-                            break;
                         }
                     }else{
                         for(int i2=0;i2<rowCnt;i2++){
@@ -133,7 +132,6 @@ public class TableSerializer {
                             }else{
                                 ser.putInt(-1);
                             }
-                            break;
                         }
                     }
                     break;
@@ -193,12 +191,15 @@ public class TableSerializer {
                         Object obj=null;
                         if(addr!=-1){
                             if(this.boundServContext!=null) {
-                                obj = boundServContext.getRef(addr).get();
+                                PxpRef ref2=boundServContext.getRef(addr);
+                                if(ref2!=null){
+                                    obj=ref2.get();
+                                }
                             }else{
                                 obj=new RpcExtendClientObject(this.boundClieContext,addr);
                             }
                         }
-                        rows.get(i1)[i1]=obj;
+                        rows.get(i2)[i1]=obj;
                     }
                     break;
                 default:
@@ -305,7 +306,7 @@ public class TableSerializer {
                     ret.add(t1);
                     for(int i2=0;i2<fields.length;i2++){
                         if(colsIndex[i2]>=0) {
-                            fields[i2].set(t1,row[i2]);
+                            fields[i2].set(t1,row[colsIndex[i2]]);
                         }
                     }
             }

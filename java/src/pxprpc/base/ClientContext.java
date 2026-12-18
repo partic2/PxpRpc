@@ -38,17 +38,18 @@ public class ClientContext {
                         if(sid!=0xffffffff){
                             msgBody[0]=allBuf;
                             boolean isErr=(sid&0x80000000)!=0;
-                            Ret r = that.waitingSession.get(sid&0x7fffffff);
+                            int key=sid&0x7fffffff;
+                            Ret r = that.waitingSession.get(key);
                             if(r==null)
                                 continue;
                             if(isErr){
                                 byte[] errMsg=new byte[msgBody[0].remaining()];
                                 msgBody[0].get(errMsg);
-                                that.waitingSession.remove(sid);
+                                that.waitingSession.remove(key);
                                 r.cb(null,new RemoteError(new String(errMsg,ServerContext.charset)));
                             }else{
                                 if(!r.pollCall){
-                                    that.waitingSession.remove(sid);
+                                    that.waitingSession.remove(key);
                                 }
                                 r.cb(msgBody[0],null);
                             }

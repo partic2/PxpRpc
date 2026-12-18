@@ -33,7 +33,10 @@ public class PipeServer implements Closeable {
         RpcExtendClientObject conn;
         public void prepare(){
             try {
-                nativeId= (long) RuntimeBridgeUtils.fIo2RawAddr.callBlock(this.conn)[0];
+                Object[] r=RuntimeBridgeUtils.fIo2RawAddr.callBlock(this.conn);
+                if(r!=null && r.length>0 && r[0]!=null){
+                    nativeId= (long) r[0];
+                }
             } catch (IOException e) {
                 throw new RuntimeException(e);
             } catch (InterruptedException e) {
@@ -43,6 +46,11 @@ public class PipeServer implements Closeable {
 
         @Override
         public void close() {
+            synchronized (sendLock){
+                if(this.closed)return;
+                this.closed=true;
+            }
+            /*The remote side owns the native io, so only free the remote reference.*/
             this.conn.free();
         }
     }
@@ -62,6 +70,7 @@ public class PipeServer implements Closeable {
                             io1.conn=(RpcExtendClientObject)r[0];
                             io1.prepare();
                             if(io1.nativeId==0){
+                                io1.close();
                                 return;
                             }
                             onNewConnection.run(io1);
@@ -81,6 +90,7 @@ public class PipeServer implements Closeable {
             io1.conn=obj;
             io1.prepare();
             if(io1.nativeId==0){
+                io1.close();
                 return null;
             }
             return io1;
@@ -92,7 +102,9 @@ public class PipeServer implements Closeable {
     }
     public void close(){
         if(rserv!=null){
-            rserv.free();
+            RpcExtendClientObject ref2=rserv;
+            rserv=null;
+            ref2.free();
         }
     }
 }

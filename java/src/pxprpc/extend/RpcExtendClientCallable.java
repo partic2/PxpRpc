@@ -45,6 +45,7 @@ public class RpcExtendClientCallable extends RpcExtendClientObject {
                 }
                 if(tResult.length==1 && tResult[0]=='b'){
                     result.cb(new Object[]{result2},null);
+                    return;
                 }
                 Serializer2 ser = new Serializer2().prepareUnserializing(result2);
                 Object[] result3 = new TableSerializer().bindSerializer(ser)
@@ -115,6 +116,7 @@ public class RpcExtendClientCallable extends RpcExtendClientObject {
                 }
                 if(tResult.length==1 && tResult[0]=='b'){
                     result.cb(new Object[]{result2},null);
+                    return;
                 }
                 Serializer2 ser = new Serializer2().prepareUnserializing(result2);
                 Object[] result3 = new TableSerializer().bindSerializer(ser)

@@ -16,7 +16,7 @@ public class RpcExtendClientObject {
                 } catch (Exception e) {
                 }
             }finally{
-                this.client.freeSid(this.value);
+                this.client.freeSid(sid);
             }
         }
     }

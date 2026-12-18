@@ -29,7 +29,10 @@ public class PxprpcPPFuncList {
             Serializer2 ser = new Serializer2().prepareUnserializing(req.parameter);
             int index = ser.getInt();
             PxpRef ref = req.context.getRef(index);
-            ref.onFree=null;
+            if(ref!=null){
+                ref.onFree=null;
+            }
+            req.done();
         }
     };
 }

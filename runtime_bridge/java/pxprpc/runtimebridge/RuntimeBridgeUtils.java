@@ -10,14 +10,17 @@ import pxprpc.extend.RpcExtendClientObject;
 import xplatj.javaplat.partic2.util.OneArgRunnable;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.Set;
 
 public class RuntimeBridgeUtils {
     public static RpcExtendClient1 rtb;
     public static String RuntimeBridgePipeServerId="/pxprpc/runtime_bridge/java/0";
     static Object javaPipeServeMutex=new Object();
     public static PipeServer serv=null;
-    public static HashSet<AbstractIo> acceptedConnection=new HashSet<AbstractIo>();
+    /*Connections are added/removed from different threads.*/
+    public static Set<AbstractIo> acceptedConnection=Collections.synchronizedSet(new HashSet<AbstractIo>());
     public static RpcExtendClient1 client;
     public static RpcExtendClientCallable fServe;
     public static RpcExtendClientCallable fAccept;
@@ -25,6 +28,14 @@ public class RuntimeBridgeUtils {
     public static RpcExtendClientCallable fVarGet;
     public static RpcExtendClientCallable fVarSet;
     public static RpcExtendClientCallable fVarOnChange;
+    static RpcExtendClientCallable requireFunc(RpcExtendClient1 conn,String name,String decl)
+            throws IOException,InterruptedException {
+        RpcExtendClientCallable found=conn.getFunc(name);
+        if(found==null){
+            throw new IOException("Function not found: "+name);
+        }
+        return found.typedecl(decl);
+    }
     public synchronized static void ensureInit(){
         if(client==null){
             Io io = null;
@@ -42,15 +53,23 @@ public class RuntimeBridgeUtils {
             }
             ClientContext client1 = new ClientContext();
             client1.backend1(io);
-            client=new RpcExtendClient1(client1);
+            RpcExtendClient1 newClient=new RpcExtendClient1(client1);
             try {
-                client.init();
-                fServe = client.getFunc("pxprpc_pipe_pp.serve").typedecl("s->o");
-                fAccept = client.getFunc("pxprpc_pipe_pp.accept").typedecl("o->o");
-                fIo2RawAddr=client.getFunc("pxprpc_pp.io_to_raw_addr").typedecl("o->l");
-                fVarGet=client.getFunc("pxprpc_rtbridge.variable_get").typedecl("s->s");
-                fVarSet=client.getFunc("pxprpc_rtbridge.variable_set").typedecl("ss->");
-                fVarOnChange=client.getFunc("pxprpc_rtbridge.variable_on_change").typedecl("->o");
+                newClient.init();
+                RpcExtendClientCallable serve=requireFunc(newClient,"pxprpc_pipe_pp.serve","s->o");
+                RpcExtendClientCallable accept=requireFunc(newClient,"pxprpc_pipe_pp.accept","o->o");
+                RpcExtendClientCallable io2RawAddr=requireFunc(newClient,"pxprpc_pp.io_to_raw_addr","o->l");
+                RpcExtendClientCallable varGet=requireFunc(newClient,"pxprpc_rtbridge.variable_get","s->s");
+                RpcExtendClientCallable varSet=requireFunc(newClient,"pxprpc_rtbridge.variable_set","ss->");
+                RpcExtendClientCallable varOnChange=requireFunc(newClient,"pxprpc_rtbridge.variable_on_change","->o");
+                /*Publish only after everything is ready, otherwise a half inited client will be reused.*/
+                fServe=serve;
+                fAccept=accept;
+                fIo2RawAddr=io2RawAddr;
+                fVarGet=varGet;
+                fVarSet=varSet;
+                fVarOnChange=varOnChange;
+                client=newClient;
             } catch (IOException e) {
                 throw new RuntimeException(e);
             } catch (InterruptedException e) {

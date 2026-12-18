@@ -14,6 +14,7 @@ public class PxpRequest {
     public Throwable rejected;
 
     public void done() {
+        this.responded=true;
         try {
             if(this.session!=0xffffffff){
                 this.chan = context.io2;
@@ -43,11 +44,20 @@ public class PxpRequest {
     }
     //pxprpc internal use.
     public boolean pollCall=false;
+    /*Set when done() has been called, to avoid sending a second response.*/
+    public boolean responded=false;
     protected AbstractIo chan;
     public void callNonbuiltinCallable() {
         this.rejected=null;
         this.result=null;
-        PxpCallable callable = (PxpCallable) context.refPool[callableIndex].get();
-        callable.call(this);
+        PxpRef ref=context.getRef(callableIndex);
+        Object callable=ref==null?null:ref.get();
+        if(!(callable instanceof PxpCallable)){
+            /*Invalid index (out of range, freed or not a callable) must be rejected, not crash.*/
+            this.rejected=new IllegalArgumentException("Invalid callable index: "+callableIndex);
+            this.done();
+            return;
+        }
+        ((PxpCallable)callable).call(this);
     }
 }
