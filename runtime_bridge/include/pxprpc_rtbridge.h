@@ -10,11 +10,23 @@
 
 
 
-/* thread safe block receive wrap for pxprpc_abstract_io. for some block api. */
+/*
+    Thread safe block receive wrap for pxprpc_abstract_io. For some block api.
+    A receive pump is attached to the io lazily: it keeps receiving frames into a
+    bounded thread safe queue on the host thread, so brecv only has to pop from
+    the queue and no longer does a cross thread request per frame.
+*/
 const char *pxprpc_rtbridge_brecv(struct pxprpc_abstract_io *io,struct pxprpc_bytes *buf);
 
 /* thread safe block send wrap for pxprpc_abstract_io. for some block api. */
 const char *pxprpc_rtbridge_bsend(struct pxprpc_abstract_io *io,struct pxprpc_buffer_part *buf);
+
+/*
+    Thread safe block multi packet send. packets is an array of count packet
+    chains (same format as bsend), sent in order. Blocks until all packets are
+    sent or an error occurs. Buffers must stay valid until this function returns.
+*/
+const char *pxprpc_rtbridge_bsend_multi(struct pxprpc_abstract_io *io,struct pxprpc_buffer_part **packets,int32_t count);
 
 /*
     Wrap a pxprpc_abstract_io to make it's method thread-safe.

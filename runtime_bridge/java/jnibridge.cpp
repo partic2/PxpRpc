@@ -70,6 +70,14 @@ JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioSend
 
 /*
  * Class:     pxprpc_runtimebridge_NativeHelper
+ * Method:    ioSendMulti
+ * Signature: (JLjava/nio/ByteBuffer;[ILjava/nio/ByteBuffer;)V
+ */
+JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioSendMulti
+  (JNIEnv *, jclass, jlong, jobject, jintArray, jobject);
+
+/*
+ * Class:     pxprpc_runtimebridge_NativeHelper
  * Method:    ioReceive
  * Signature: (JLjava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;
  */
@@ -154,6 +162,68 @@ JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioSend
     part0.bytes.length=env->GetDirectBufferCapacity(nativeBuffer);
     part0.next_part=NULL;
     const char *err=pxprpc_rtbridge_bsend(tio,&part0);
+    _writeErrorString(env,errorString,err);
+}
+
+
+JNIEXPORT void JNICALL Java_pxprpc_runtimebridge_NativeHelper_ioSendMulti
+(JNIEnv *env,jclass clazz,jlong io,jobject nativeBuffer,jintArray packetLengths,jobject errorString){
+    struct pxprpc_abstract_io *tio=reinterpret_cast<struct pxprpc_abstract_io *>(io);
+    if(tio==NULL){
+        _writeErrorString(env,errorString,"Invalid io.");
+        return;
+    }
+    if(packetLengths==NULL){
+        _writeErrorString(env,errorString,"Invalid packet lengths.");
+        return;
+    }
+    jsize count=env->GetArrayLength(packetLengths);
+    if(count<=0){
+        return;
+    }
+    void *base=env->GetDirectBufferAddress(nativeBuffer);
+    jlong cap=env->GetDirectBufferCapacity(nativeBuffer);
+    if(base==NULL||cap<0){
+        _writeErrorString(env,errorString,"Not a direct ByteBuffer.");
+        return;
+    }
+    jint *lens=env->GetIntArrayElements(packetLengths,NULL);
+    if(lens==NULL){
+        _writeErrorString(env,errorString,"Failed to read packet lengths.");
+        return;
+    }
+    size_t totalSize=sizeof(struct pxprpc_buffer_part)*static_cast<size_t>(count)+
+        sizeof(struct pxprpc_buffer_part *)*static_cast<size_t>(count);
+    struct pxprpc_buffer_part *packets=static_cast<struct pxprpc_buffer_part *>(
+        pxprpc__malloc(totalSize));
+    if(packets==NULL){
+        env->ReleaseIntArrayElements(packetLengths,lens,JNI_ABORT);
+        _writeErrorString(env,errorString,"Out of memory.");
+        return;
+    }
+    struct pxprpc_buffer_part **packetPtrs=reinterpret_cast<struct pxprpc_buffer_part **>(
+        packets+count);
+    char *cur=static_cast<char *>(base);
+    jlong remain=cap;
+    const char *err=NULL;
+    for(jsize i=0;i<count;i++){
+        jint len=lens[i];
+        if(len<0||static_cast<jlong>(len)>remain){
+            err="Invalid packet length.";
+            break;
+        }
+        packets[i].bytes.base=cur;
+        packets[i].bytes.length=static_cast<uint32_t>(len);
+        packets[i].next_part=NULL;
+        packetPtrs[i]=&packets[i];
+        cur+=len;
+        remain-=len;
+    }
+    if(err==NULL){
+        err=pxprpc_rtbridge_bsend_multi(tio,packetPtrs,static_cast<int32_t>(count));
+    }
+    pxprpc__free(packets);
+    env->ReleaseIntArrayElements(packetLengths,lens,JNI_ABORT);
     _writeErrorString(env,errorString,err);
 }
 

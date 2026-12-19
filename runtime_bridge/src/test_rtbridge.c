@@ -297,6 +297,91 @@ static void test_block_roundtrip(void){
     free(part2);
 }
 
+/* ---------------- test: receive pump queue and multi packet send ---------------- */
+
+static void test_recv_pump_and_multi_send(void){
+    struct pxprpc_abstract_io *io;
+    struct pxprpc_buffer_part part;
+    struct pxprpc_bytes recvBuf;
+    const char *err;
+    const char *first="first-frame";
+    const char *msgs[3]={"batch-0","batch-one","batch-0002"};
+    struct pxprpc_buffer_part parts[3];
+    struct pxprpc_buffer_part *packets[3];
+    const int burst=8;
+    char msg[32];
+
+    test_begin("receive pump queue and bsend_multi");
+    echoFreed=0;
+    run_on_main(serve_echo,NULL);
+    io=pxprpc_rtbridge_pipe_connect(ECHO_NAME);
+    CHECK(io!=NULL,"pipe connect failed");
+    if(io==NULL)return;
+
+    /*First blocking receive attaches the pump; the pump stays pending afterwards.*/
+    part.bytes.base=(void *)first;
+    part.bytes.length=(uint32_t)strlen(first);
+    part.next_part=NULL;
+    err=pxprpc_rtbridge_bsend(io,&part);
+    CHECK(err==NULL,err==NULL?"":err);
+    recvBuf.base=NULL;
+    recvBuf.length=0;
+    err=pxprpc_rtbridge_brecv(io,&recvBuf);
+    CHECK(err==NULL,err==NULL?"":err);
+    CHECK(recvBuf.length==strlen(first),"pump first frame length mismatch");
+    if(err==NULL&&recvBuf.length==strlen(first)){
+        CHECK(memcmp(recvBuf.base,first,recvBuf.length)==0,"pump first frame content mismatch");
+    }
+    if(recvBuf.base!=NULL)io->buf_free(recvBuf.base);
+
+    /*Send three packets in one blocking call.*/
+    for(int i=0;i<3;i++){
+        parts[i].bytes.base=(void *)msgs[i];
+        parts[i].bytes.length=(uint32_t)strlen(msgs[i]);
+        parts[i].next_part=NULL;
+        packets[i]=&parts[i];
+    }
+    err=pxprpc_rtbridge_bsend_multi(io,packets,3);
+    CHECK(err==NULL,err==NULL?"":err);
+    for(int i=0;i<3;i++){
+        recvBuf.base=NULL;
+        recvBuf.length=0;
+        err=pxprpc_rtbridge_brecv(io,&recvBuf);
+        CHECK(err==NULL,err==NULL?"":err);
+        CHECK(recvBuf.length==strlen(msgs[i]),"multi send frame length mismatch");
+        if(err==NULL&&recvBuf.length==strlen(msgs[i])){
+            CHECK(memcmp(recvBuf.base,msgs[i],recvBuf.length)==0,"multi send frame content mismatch");
+        }
+        if(recvBuf.base!=NULL)io->buf_free(recvBuf.base);
+    }
+
+    /*Burst sends should be queued by the pump while brecv is not called.*/
+    for(int i=0;i<burst;i++){
+        snprintf(msg,sizeof(msg),"burst-%d",i);
+        part.bytes.base=msg;
+        part.bytes.length=(uint32_t)strlen(msg);
+        part.next_part=NULL;
+        err=pxprpc_rtbridge_bsend(io,&part);
+        CHECK(err==NULL,err==NULL?"":err);
+    }
+    for(int i=0;i<burst;i++){
+        snprintf(msg,sizeof(msg),"burst-%d",i);
+        recvBuf.base=NULL;
+        recvBuf.length=0;
+        err=pxprpc_rtbridge_brecv(io,&recvBuf);
+        CHECK(err==NULL,err==NULL?"":err);
+        CHECK(recvBuf.length==strlen(msg),"burst frame length mismatch");
+        if(err==NULL&&recvBuf.length==strlen(msg)){
+            CHECK(memcmp(recvBuf.base,msg,recvBuf.length)==0,"burst frame content mismatch");
+        }
+        if(recvBuf.base!=NULL)io->buf_free(recvBuf.base);
+    }
+
+    pxprpc_rtbridge_io_close(io);
+    CHECK(echoFreed==1,"echo connection not released after pump close");
+    run_on_main(unserve,(void *)ECHO_NAME);
+}
+
 /* ---------------- test: close idempotent / close peer later ---------------- */
 
 #define LAZY_NAME "pxprpc_rtbridge_test/lazy"
@@ -627,6 +712,7 @@ int main(int argc,char *argv[]){
     test_post_executable();
     test_wrap_thread();
     test_block_roundtrip();
+    test_recv_pump_and_multi_send();
     test_close_idempotent();
     test_rpc();
     test_malformed_packet();

@@ -62,6 +62,41 @@ public class Io implements AbstractIo {
         }
     }
 
+    /*Send multiple packets in one native call. Each packet is an array of
+      ByteBuffers, like send(). Packets are sent in order.*/
+    public void sendMulti(ByteBuffer[]... packets) throws IOException {
+        synchronized (sendLock){
+            if(closed)throw new IOException("closed.");
+            if(packets==null||packets.length==0)return;
+            int count=packets.length;
+            int[] lengths=new int[count];
+            int total=0;
+            for(int i=0;i<count;i++){
+                ByteBuffer[] parts=packets[i];
+                int size=0;
+                if(parts!=null){
+                    for(int j=0;j<parts.length;j++){
+                        size+=parts[j].remaining();
+                    }
+                }
+                lengths[i]=size;
+                total+=size;
+            }
+            ByteBuffer b=ByteBuffer.allocateDirect(total>0?total:1);
+            for(int i=0;i<count;i++){
+                ByteBuffer[] parts=packets[i];
+                if(parts!=null){
+                    for(int j=0;j<parts.length;j++){
+                        b.put(parts[j].duplicate());
+                    }
+                }
+            }
+            clearErrorString(sendError);
+            NativeHelper.ioSendMulti(nativeId,b,lengths,sendError);
+            checkErrorString(sendError);
+        }
+    }
+
     @Override
     public ByteBuffer receive() throws IOException {
         synchronized (receiveLock){

@@ -82,7 +82,7 @@ namespace pxprpc_rtbridge_base{
         }
         virtual ~PxpConnection(){
             if(this->autoClose){
-                io->close(io);
+                pxprpc_rtbridge_io_close(io);
             }
         }
     };

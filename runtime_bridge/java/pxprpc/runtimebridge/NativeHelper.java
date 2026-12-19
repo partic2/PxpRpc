@@ -10,6 +10,8 @@ public class NativeHelper{
     //"servName" MUST end with '\0'
     public static native long pipeConnect(ByteBuffer servName);
     public static native void ioSend(long io,ByteBuffer nativeBuffer,ByteBuffer errorString);
+    /*nativeBuffer holds all packets concatenated; packetLengths gives each packet length in order.*/
+    public static native void ioSendMulti(long io,ByteBuffer nativeBuffer,int[] packetLengths,ByteBuffer errorString);
     public static native ByteBuffer ioReceive(long io,ByteBuffer errorString);
     public static native void ioBufFree(long io,ByteBuffer b);
     public static native void ioClose(long io);
